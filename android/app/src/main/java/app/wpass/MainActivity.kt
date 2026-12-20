@@ -80,7 +80,10 @@ class MainActivity : Activity() {
         }
         setContentView(root)
 
-        Core.onPaired = { toast("Linked. Fetching recent messages…"); showTab("chats") }
+        Core.onPaired = {
+            stopService(Intent(this, LinkService::class.java))
+            toast("Linked. Fetching recent messages…"); showTab("chats")
+        }
         tab = intent.getStringExtra("tab") ?: "chats"
         if (paired()) showTab(tab) else showLink()
     }
@@ -571,6 +574,7 @@ class MainActivity : Activity() {
             val n = phone.text.toString().filter { it.isDigit() }
             if (n.length < 8) { toast("Enter your full number with country code"); return@setOnClickListener }
             go.isEnabled = false
+            startForegroundService(Intent(this, LinkService::class.java))
             Core.run({ Mobile.pair(n) }) { r ->
                 go.isEnabled = true
                 r.onSuccess {

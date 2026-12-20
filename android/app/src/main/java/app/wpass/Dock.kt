@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
 import mobile.Mobile
 
 /** Runs when the phone is charging and online, and hands over to DockService. */
@@ -81,4 +82,29 @@ class DockService : Service() {
 
     private fun charging(): Boolean =
         getSystemService(BatteryManager::class.java).isCharging
+}
+
+/**
+ * Keeps wpass running while you switch to WhatsApp to type the linking code:
+ * Android freezes background apps within seconds, which drops the pairing
+ * connection. Stops when linked or after 3 minutes.
+ */
+class LinkService : Service() {
+    override fun onBind(intent: Intent?) = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val n = Notification.Builder(this, Core.CH_DOCK)
+            .setSmallIcon(R.drawable.ic_launcher_fg)
+            .setContentTitle("Linking to WhatsApp…")
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(2, n)
+        }
+        Handler(mainLooper).postDelayed({ stopSelf() }, 3 * 60_000L)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
 }

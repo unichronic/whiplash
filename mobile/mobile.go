@@ -87,6 +87,12 @@ func Start(dataDir, tz string, l Listener) error {
 	}
 	debug.SetMemoryLimit(32 << 20) // GOMEMLIMIT: GC works harder only near 32 MiB
 	runtime.GOMAXPROCS(2)
+	// Android has no /tmp: SQLite's temp files (big transactions, sorts) need a
+	// writable folder, or it fails with "disk I/O error (6410)".
+	tmp := filepath.Join(dataDir, "tmp")
+	os.MkdirAll(tmp, 0o700)
+	os.Setenv("TMPDIR", tmp)
+	os.Setenv("SQLITE_TMPDIR", tmp)
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
@@ -487,11 +493,16 @@ func Briefs() (string, error) {
 
 // ---- settings: settings.json (0600) in the app-private folder ----
 
+// testKey is a default API key for local test builds only, injected with
+// WPASS_TEST_KEY=... ./build.sh (-ldflags -X). Empty in source and releases:
+// anything baked into an APK can be extracted from it.
+var testKey string
+
 func (k *core) loadSettings() Settings {
 	// Defaults fit Groq's free tier (8k tokens/request-minute, 100 requests/day);
 	// only the key has to be entered.
 	s := Settings{BaseURL: "https://api.groq.com/openai/v1", Model: "openai/gpt-oss-120b",
-		Reasoning: "low", ContextTokens: 8000, BriefAt: "06:00"}
+		Reasoning: "low", ContextTokens: 8000, BriefAt: "06:00", APIKey: testKey}
 	if b, err := os.ReadFile(filepath.Join(k.dir, "settings.json")); err == nil {
 		json.Unmarshal(b, &s)
 	}

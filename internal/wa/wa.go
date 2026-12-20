@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	wastore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -102,6 +103,13 @@ func (c *Client) Connect(ctx context.Context) error {
 	}
 	c.flush()
 	c.log.Info("wa.catchup", "ms", time.Since(start).Milliseconds(), "timed_out", timedOut)
+	// whatsmeow fetches app state (contact names, mutes) only once, right
+	// after linking; retry any part that never synced. No-op once synced.
+	for _, name := range appstate.AllPatchNames {
+		if err := c.cli.FetchAppState(ctx, name, false, true); err != nil {
+			c.log.Warn("wa.appstate", "name", name, "err", err)
+		}
+	}
 	return nil
 }
 

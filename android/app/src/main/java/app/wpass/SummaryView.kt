@@ -200,6 +200,7 @@ class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Uni
     private fun renderTimeline() {
         val all = chats().flatMap { c -> items(c).map { it to c.optString("chat") } }
             .sortedBy { (it, _) -> at(it)?.toEpochSecond() ?: Long.MAX_VALUE }
+        val multi = chats().size > 1 // one chat: its name is already in the title bar
         var lastDay = ""
         all.forEach { (it, chat) ->
             val day = at(it)?.let { d -> Ui.dayLabel(d.toLocalDate().toString()) } ?: "No time"
@@ -211,7 +212,7 @@ class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Uni
                 }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(12); bottomMargin = dp(4) })
                 lastDay = day
             }
-            addView(row(it, chat).apply { setPadding(0, dp(4), 0, dp(4)) })
+            addView(row(it, if (multi) chat else null).apply { setPadding(0, dp(4), 0, dp(4)) })
         }
     }
 
