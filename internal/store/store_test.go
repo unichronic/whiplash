@@ -141,3 +141,18 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestChatPreview(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	at := time.Unix(1000, 0)
+	s.PutMessages(ctx, []Message{
+		{Chat: "g@g.us", ID: "1", At: at, Sender: "a", Name: "Asha Rao", Text: "first"},
+		{Chat: "g@g.us", ID: "2", At: at.Add(time.Minute), Sender: "a", Name: "Asha Rao", Text: "latest"},
+		{Chat: "d@s.whatsapp.net", ID: "3", At: at, Sender: "me", FromMe: true, Text: "mine"},
+	}, nil)
+	cs, err := s.Chats(ctx)
+	if err != nil || len(cs) != 2 || cs[0].Last != "Asha Rao: latest" || cs[1].Last != "You: mine" {
+		t.Fatalf("%v %+v", err, cs)
+	}
+}

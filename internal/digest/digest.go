@@ -17,7 +17,7 @@ import (
 )
 
 // Bump when a prompt changes: it is part of every cache key.
-const promptVersion = "v6"
+const promptVersion = "v8"
 
 const system = `You read the user's WhatsApp messages; the user appears as "Me".
 Write for someone skimming on a phone: short, concrete, no preamble, no filler.
@@ -27,29 +27,34 @@ const (
 	// listTask produces the structured summary (parsed by parseSummary). The
 	// same prompt serves one-chunk and multi-part transcripts, so parts are
 	// cached once and shared by summaries, questions and briefs.
-	listTask = `List what happened in this transcript, per chat, oldest first. Use exactly this format and nothing else:
+	listTask = `Summarize this transcript so I never have to read the messages: a short story per chat, oldest first.
+Use exactly this format and nothing else:
 
 ## Needs you
 - [Chat name] HH:MM Name: what they asked of me or are waiting on me for
 
 ## Chat name
-- HH:MM Name: one event, decision, question or update
+- HH:MM Topic: what happened in this stretch of the conversation
 
 Example:
 ## Needs you
 - [Hackathon core] 17:04 Asha: send the sponsor deck to Infosys by Monday
 ## Hackathon core
-- 16:04 Asha: chose the Auditorium; Ben to book it by Friday
+- 16:04 Venue: Asha pushed for the Auditorium over the lab and everyone agreed; Ben books it by Friday.
+- 17:30 Sponsors: Infosys and Zoho are interested. Asha wants the deck out Monday; Ravi drafts it, you send it.
 
 Rules:
-- Name is who said it ("Me" is the user). For an exchange use "Asha & Ben" and say who said what,
-  e.g. "Asha & Ben: Asha proposed Friday, Ben agreed". "(to Name)" in the transcript marks a reply.
-- HH:MM is the time of the message the bullet is about, copied from the transcript.
-- Chat names exactly as in the transcript's "## " headings.
-- One bullet per meaningful event, at most 25 words; fold a back-and-forth into one bullet.
-- Never list small talk: ok, haha, lol, thanks, 👍, sounds good, running late, or repeats of an earlier bullet.
-  Leave out chats with nothing meaningful. Fewer, denser bullets are better.
-- Omit "## Needs you" if nothing is addressed to me.`
+- Each bullet covers one stretch of conversation on one topic, often dozens of messages: what was discussed,
+  what was decided or left open, and who drove it. 1-2 sentences, at most 35 words. Say "you" for Me.
+- HH:MM is when that stretch started, copied from the transcript. Topic is 1-3 words.
+- Bullets in time order; if a topic comes back later, it gets a new bullet then.
+- Few bullets: about one per 30-60 messages, never more than 6 per chat. A quiet chat gets one bullet.
+- Skip small talk, greetings, jokes and reactions; leave out chats with nothing worth knowing.
+- Chat names exactly as in the transcript's "## " headings. "(to Name)" marks a reply; "@Me" mentions me.
+- Needs you is only for things I must act on: @Me mentions, requests to Me by name or reply "(to Me)",
+  asks to the whole group that include me (e.g. "everyone send your update"), and in a (1:1 chat) any
+  question I haven't answered. Requests between other people are NOT for me; they go in the story.
+  Name is who is asking. Omit "## Needs you" if there is nothing.`
 	briefTask = `Write my WhatsApp brief for this period. Sections, skipping empty ones:
 ## Needs you: direct asks, mentions, unanswered questions to me (with chat names).
 ## Decisions & updates: what changed, one line per chat.
@@ -104,6 +109,9 @@ func (e *Engine) build(ctx context.Context, sc store.Scope, budget int) (transcr
 				chatName = strings.SplitN(m.Chat, "@", 2)[0]
 			}
 			header, day = "## "+chatName+"\n", ""
+			if !strings.HasSuffix(m.Chat, "@g.us") {
+				header += "(1:1 chat)\n"
+			}
 			b.WriteString("\n" + header)
 		}
 		// The date is written once per day per chat; lines carry only HH:MM (~15% fewer tokens).

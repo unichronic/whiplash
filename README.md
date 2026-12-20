@@ -1,5 +1,5 @@
 # whiplash
-personal whatsapp agent
+personal whatsapp agent: Whiplash
 
 An Android app that reads your WhatsApp as a linked device and keeps everything on the phone. It
 summarizes unread messages or a date range in chronological order, answers questions about them,

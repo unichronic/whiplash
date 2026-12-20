@@ -1,10 +1,6 @@
 package app.wpass
 
 import android.app.Activity
-import android.graphics.Typeface
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
@@ -24,7 +20,7 @@ import org.json.JSONObject
  * (every chat merged in time order under WhatsApp-style date chips).
  * Partial summaries render as they arrive, so long ones can be read early.
  */
-class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Unit) : LinearLayout(act) {
+class SummaryCard(private val act: Activity, private val label: String, private val scrollTo: (View) -> Unit) : LinearLayout(act) {
     private val p get() = Ui.p
     private fun dp(v: Int) = Ui.dp(v)
 
@@ -40,8 +36,8 @@ class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Uni
 
     init {
         orientation = VERTICAL
-        setPadding(dp(12), dp(10), dp(12), dp(12))
-        background = Ui.bubble(p.bubbleIn, false)
+        setPadding(dp(14), dp(12), dp(14) + Ui.shadowPad(), dp(14) + Ui.shadowPad())
+        background = Ui.brutal(p.bubbleIn, 12)
         render()
     }
 
@@ -96,15 +92,16 @@ class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Uni
         // Header: title, size, view switch.
         val head = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL }
         val title = LinearLayout(act).apply { orientation = VERTICAL }
-        title.addView(Ui.text(act, "Summary", 16f, p.text, bold = true))
+        title.addView(Ui.text(act, "Summary · $label", 17f, p.text).apply { typeface = Ui.heavy })
         val sub = when {
             running && total > 1 -> "Reading part $done of $total · showing what's ready"
             running -> "Reading messages…"
-            else -> "$count messages · $nChats chat${if (nChats == 1) "" else "s"} with updates"
+            nChats <= 1 -> "$count messages"
+            else -> "$count messages · $nChats chats with updates"
         }
         title.addView(Ui.text(act, sub, 12.5f, p.sub))
         head.addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        if (nChats > 0) {
+        if (nChats > 1) { // one chat: its timeline is the only useful view
             head.addView(toggle("By chat", "chats"))
             head.addView(toggle("Timeline", "timeline"), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) })
         }
@@ -121,7 +118,7 @@ class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Uni
         val needs = needs()
         if (needs.isNotEmpty()) addView(needsBox(needs))
 
-        if (mode == "chats") renderByChat() else renderTimeline()
+        if (mode == "chats" && nChats > 1) renderByChat() else renderTimeline()
     }
 
     private fun toggle(label: String, m: String) = Ui.text(act, label, 12.5f, if (mode == m) p.chipOnText else p.sub, bold = mode == m).apply {
@@ -132,12 +129,13 @@ class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Uni
 
     private fun needsBox(needs: List<JSONObject>) = LinearLayout(act).apply {
         orientation = VERTICAL
-        setPadding(dp(10), dp(8), dp(10), dp(8))
-        background = Ui.round(p.chipOn, 10)
-        addView(Ui.text(act, "Needs you · ${needs.size}", 14f, p.chipOnText, bold = true))
+        setPadding(dp(12), dp(10), dp(12) + Ui.shadowPad(), dp(10) + Ui.shadowPad())
+        background = Ui.brutal(p.accent, 10)
+        addView(Ui.text(act, "Needs you · ${needs.size}", 15f, p.onAccent).apply { typeface = Ui.heavy })
+        val multi = chats().size > 1
         needs.forEach { n ->
             val chat = n.optString("chat")
-            addView(row(n, chat).apply {
+            addView(row(n, if (multi) chat else null, onAccent = true).apply {
                 setOnClickListener { // jump to that chat's section
                     mode = "chats"; expanded += chat; render()
                     post { sectionViews[chat]?.let(scrollTo) }
@@ -208,7 +206,6 @@ class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Uni
                 addView(Ui.text(act, day, 12f, p.sub).apply {
                     setPadding(dp(10), dp(3), dp(10), dp(3))
                     background = Ui.round(p.dateChip, 8)
-                    if (!p.dark) elevation = dp(1).toFloat()
                 }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(12); bottomMargin = dp(4) })
                 lastDay = day
             }
@@ -216,29 +213,27 @@ class SummaryCard(private val act: Activity, private val scrollTo: (View) -> Uni
         }
     }
 
-    /** One event: optional coloured chat label (like a group sender name), time, "Who: text". */
-    private fun row(it: JSONObject, chat: String?): View = LinearLayout(act).apply {
+    /**
+     * One stretch of conversation: a heading line (chat tag when mixing chats,
+     * time, topic) and the story under it.
+     */
+    private fun row(it: JSONObject, chat: String?, onAccent: Boolean = false): View = LinearLayout(act).apply {
+        val ink = if (onAccent) p.onAccent else p.text
+        val sub = if (onAccent) p.onAccent else p.sub
         orientation = VERTICAL
-        setPadding(0, dp(6), 0, 0)
+        setPadding(0, dp(8), 0, 0)
         val top = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL }
-        if (!chat.isNullOrEmpty()) top.addView(Ui.text(act, chat, 12.5f, Ui.colorFor(chat), bold = true).apply { maxLines = 1 },
-            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        else top.addView(View(act), LayoutParams(0, 0, 1f))
-        top.addView(Ui.text(act, time(it), 11.5f, p.sub))
-        if (!chat.isNullOrEmpty() || time(it).isNotEmpty()) addView(top)
+        if (!chat.isNullOrEmpty()) top.addView(Ui.tag(act, chat), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+        if (time(it).isNotEmpty()) top.addView(Ui.text(act, time(it), 12.5f, sub), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
         val who = it.optString("who")
-        val sb = SpannableStringBuilder()
-        if (who.isNotEmpty()) {
-            sb.append(who).append(": ")
-            sb.setSpan(StyleSpan(Typeface.BOLD), 0, who.length + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        sb.append(it.optString("text"))
+        if (who.isNotEmpty()) top.addView(Ui.text(act, who, 14.5f, if (onAccent) ink else p.green, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        if (top.childCount > 0) addView(top)
         addView(TextView(act).apply {
-            text = sb
+            text = it.optString("text")
             textSize = 15f
-            setTextColor(p.text)
-            setLineSpacing(0f, 1.1f)
-            setTextIsSelectable(false)
+            setTextColor(ink)
+            setLineSpacing(0f, 1.12f)
+            setPadding(0, dp(2), 0, 0)
         })
     }
 }

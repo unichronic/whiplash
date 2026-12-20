@@ -28,6 +28,7 @@ type Chat struct {
 	Name   string    `json:"name"`
 	Unread int       `json:"unread"`
 	LastAt time.Time `json:"last_at"`
+	Last   string    `json:"last"` // preview of the newest message: "Asha: text" ("You: " for mine)
 }
 
 // Scope selects messages. Zero values mean "no limit".
@@ -176,7 +177,9 @@ func (s *Store) SetUnreadCount(ctx context.Context, chat string, n int) error {
 }
 
 func (s *Store) Chats(ctx context.Context) ([]Chat, error) {
-	rows, err := s.db.QueryContext(ctx, `select c.id, c.name, max(m.at), sum(m.at > c.read_at and m.from_me = 0)
+	rows, err := s.db.QueryContext(ctx, `select c.id, c.name, max(m.at), sum(m.at > c.read_at and m.from_me = 0),
+		(select case when l.from_me then 'You: ' when c.id like '%@g.us' and l.name != '' then l.name || ': ' else '' end
+			|| substr(l.text, 1, 120) from messages l where l.chat = c.id order by l.at desc limit 1)
 		from chats c join messages m on m.chat = c.id group by c.id order by max(m.at) desc`)
 	if err != nil {
 		return nil, err
@@ -186,7 +189,7 @@ func (s *Store) Chats(ctx context.Context) ([]Chat, error) {
 	for rows.Next() {
 		var c Chat
 		var last int64
-		if err := rows.Scan(&c.ID, &c.Name, &last, &c.Unread); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &last, &c.Unread, &c.Last); err != nil {
 			return nil, err
 		}
 		c.LastAt = time.Unix(last, 0)

@@ -85,7 +85,7 @@ class DockService : Service() {
 }
 
 /**
- * Keeps wpass running while you switch to WhatsApp to type the linking code:
+ * Keeps Whiplash running while you switch to WhatsApp to type the linking code:
  * Android freezes background apps within seconds, which drops the pairing
  * connection. Stops when linked or after 3 minutes.
  */

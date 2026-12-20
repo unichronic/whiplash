@@ -33,7 +33,7 @@ func init() {
 	h.FullSyncSizeMbLimit = proto.Uint32(20)
 	h.StorageQuotaMb = proto.Uint32(100)
 	wastore.DeviceProps.RequireFullSync = proto.Bool(false)
-	wastore.SetOSInfo("wpass", [3]uint32{0, 1, 0})
+	wastore.SetOSInfo("Whiplash", [3]uint32{0, 1, 0})
 }
 
 type Client struct {

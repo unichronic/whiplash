@@ -114,7 +114,8 @@ class MainActivity : Activity() {
             setBackgroundColor(p.bar)
         }
         left?.let { row.addView(it) }
-        row.addView(Ui.text(this, title, 22f, titleColor, bold = true).apply {
+        row.addView(Ui.text(this, title, 24f, titleColor).apply {
+            typeface = Ui.heavy
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, WRAP, 1f))
         right?.let { row.addView(it) }
@@ -127,10 +128,10 @@ class MainActivity : Activity() {
         if (!visible) return
         for ((id, label) in listOf("chats" to "Chats", "briefs" to "Briefs", "settings" to "Settings")) {
             val on = id == tab
-            nav.addView(Ui.text(this, label, 13f, if (on) p.text else p.sub, bold = on).apply {
+            nav.addView(Ui.text(this, label, 14f, if (on) p.onAccent else p.sub, bold = true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(20), dp(6), dp(20), dp(6))
-                if (on) background = Ui.round(p.chipOn, 16)
+                setPadding(dp(20), dp(8), dp(20) + if (on) Ui.shadowPad() else 0, dp(8) + if (on) Ui.shadowPad() else 0)
+                if (on) background = Ui.brutal(p.accent, 10)
                 setOnClickListener { showTab(id) }
             }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(12), 0, dp(12), 0) })
         }
@@ -154,10 +155,10 @@ class MainActivity : Activity() {
 
     private fun chip(label: String, on: Boolean, filled: Boolean = false, click: () -> Unit) =
         Ui.text(this, label, 14f, when {
-            filled -> 0xFFFFFFFF.toInt(); on -> p.chipOnText; else -> p.sub
-        }, bold = on || filled).apply {
+            filled -> p.onAccent; on -> p.chipOnText; else -> p.text
+        }, bold = true).apply {
             setPadding(dp(14), dp(6), dp(14), dp(6))
-            background = Ui.round(if (filled) p.green else if (on) p.chipOn else p.chip, 16)
+            background = Ui.round(if (filled || on) p.accent else p.chip, 10)
             setOnClickListener { click() }
         }
 
@@ -178,7 +179,7 @@ class MainActivity : Activity() {
     private var unreadOnly = false
 
     private fun showChats() {
-        topBar("wpass")
+        topBar("Whiplash")
         val search = EditText(this).apply {
             hint = "Search"
             setHintTextColor(p.sub); setTextColor(p.text); textSize = 16f
@@ -225,7 +226,7 @@ class MainActivity : Activity() {
         drawChips()
         list.setOnItemClickListener { _, _, pos, _ ->
             val c = adapter.rows[pos]
-            showChat(c.optString("id"), c.optString("name"))
+            showChat(c.optString("id"), c.optString("name"), c.optInt("unread"))
         }
         body.removeAllViews(); body.addView(col)
         Core.onChats = { load() }
@@ -242,33 +243,42 @@ class MainActivity : Activity() {
             val c = rows[i]
             val name = c.optString("name")
             val unread = c.optInt("unread")
+            val all = c.optString("id").isEmpty()
             val row = LinearLayout(this@MainActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(10), dp(16), dp(10))
+                setPadding(dp(12), dp(10), dp(12) + Ui.shadowPad(), dp(10) + Ui.shadowPad())
+                background = Ui.brutal(if (all) p.accent else p.bubbleIn, 12)
             }
-            row.addView(Ui.avatar(this@MainActivity, if (c.optString("id").isEmpty()) "∑" else name), LinearLayout.LayoutParams(dp(50), dp(50)))
-            val mid = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
-            mid.addView(Ui.text(this@MainActivity, name, 17f, p.text, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-            mid.addView(Ui.text(this@MainActivity, when (unread) {
-                0 -> "No new messages"; 1 -> "1 unread message"; else -> "$unread unread messages"
-            }, 14f, p.sub).apply { maxLines = 1 })
+            row.addView(Ui.avatar(this@MainActivity, if (all) "∑" else name, 46), LinearLayout.LayoutParams(dp(46), dp(46)))
+            val mid = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
+            val ink = if (all) p.onAccent else p.text
+            mid.addView(Ui.text(this@MainActivity, name, 16.5f, ink, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            val preview = when {
+                all -> if (unread == 0) "You're all caught up" else "Catch up on $unread unread across every chat"
+                c.optString("last").isNotEmpty() -> c.optString("last")
+                else -> ""
+            }
+            mid.addView(Ui.text(this@MainActivity, preview, 14f, if (all) p.onAccent else p.sub).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             row.addView(mid, LinearLayout.LayoutParams(0, WRAP, 1f))
             val right = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-            right.addView(Ui.text(this@MainActivity, Ui.shortTime(c.optString("last_at")), 12f, if (unread > 0) p.badge else p.sub))
+            if (!all) right.addView(Ui.text(this@MainActivity, Ui.shortTime(c.optString("last_at")), 12f, if (unread > 0) p.green else p.sub).apply { isSingleLine = true })
             if (unread > 0) right.addView(Ui.text(this@MainActivity, if (unread > 99) "99+" else "$unread", 12f, p.badgeText, bold = true).apply {
                 gravity = Gravity.CENTER
-                minWidth = dp(20); minHeight = dp(20)
+                minWidth = dp(24); minHeight = dp(22)
                 setPadding(dp(6), 0, dp(6), 0)
-                background = Ui.round(p.badge, 10)
+                background = Ui.round(p.badge, 8)
             }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(4); gravity = Gravity.END })
-            row.addView(right)
-            return row
+            row.addView(right, LinearLayout.LayoutParams(WRAP, WRAP))
+            return FrameLayout(this@MainActivity).apply {
+                setPadding(dp(12), dp(5), dp(12), dp(5))
+                addView(row)
+            }
         }
     }
 
     // ---------------------------------------------------------------- one chat: summarize + ask
 
-    private fun showChat(id: String, name: String) {
+    private fun showChat(id: String, name: String, unread: Int = 0) {
         setNav(false)
         back = { showTab("chats") }
         val arrow = Ui.text(this, "←", 22f, p.text).apply {
@@ -281,7 +291,7 @@ class MainActivity : Activity() {
             addView(Ui.avatar(this@MainActivity, if (id.isEmpty()) "∑" else name, 38), LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(12) })
         })
 
-        var scope = "unread"
+        var scope = if (unread > 0) "unread" else ""
         val history = mutableListOf<Pair<String, String>>()
         val thread = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
         val scroll = ScrollView(this).apply { setBackgroundColor(p.wallpaper); addView(thread) }
@@ -303,7 +313,7 @@ class MainActivity : Activity() {
             val t = Ui.text(this, text, 15.5f, p.text).apply {
                 setTextIsSelectable(true)
                 setLineSpacing(0f, 1.12f)
-                setPadding(dp(10), dp(7), dp(10), dp(7))
+                setPadding(dp(12), dp(8), dp(12) + Ui.shadowPad(), dp(8) + Ui.shadowPad())
                 background = Ui.bubble(if (out) p.bubbleOut else p.bubbleIn, out)
                 maxWidth = (resources.displayMetrics.widthPixels * 0.85).toInt()
             }
@@ -328,8 +338,7 @@ class MainActivity : Activity() {
 
         fun summarize(label: String) {
             val sc = scopeJson().toString()
-            bubble("Summarize · $label", out = true)
-            val card = SummaryCard(this) { v -> scrollToView(scroll, v) }
+            val card = SummaryCard(this, label) { v -> scrollToView(scroll, v) }
             thread.addView(card, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
             scroll.post { scrollToView(scroll, card) }
             Core.onProgress = { j ->
@@ -351,8 +360,8 @@ class MainActivity : Activity() {
         lateinit var chips: HorizontalScrollView
         fun drawChips() {
             val labels = listOf("unread" to "Unread", "24h" to "24 hours", "7d" to "7 days", "all" to "All time")
-            val views = labels.map { (k, l) -> chip(l, scope == k) { scope = k; history.clear(); thread.removeAllViews(); drawChips() } } +
-                chip("Summarize", false, filled = true) { summarize(labels.first { it.first == scope }.second.lowercase()) }
+            // Tapping a range summarizes it straight away (cached, so re-taps are free).
+            val views = labels.map { (k, l) -> chip(l, scope == k) { scope = k; history.clear(); thread.removeAllViews(); drawChips(); summarize(l) } }
             val fresh = chipRow(*views.toTypedArray()).apply { setBackgroundColor(p.bg) }
             val parent = chips.parent as LinearLayout
             val i = parent.indexOfChild(chips)
@@ -365,8 +374,8 @@ class MainActivity : Activity() {
             maxLines = 4
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             imeOptions = EditorInfo.IME_ACTION_SEND
-            background = Ui.round(p.bubbleIn, 24)
-            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = Ui.round(p.bubbleIn, 12)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
         }
         fun send() {
             val q = input.text.toString().trim()
@@ -376,9 +385,10 @@ class MainActivity : Activity() {
                 JSONArray(history.map { JSONObject().put("q", it.first).put("a", it.second) })).toString()
             ask(q, { Mobile.ask(req) }, q)
         }
-        val sendBtn = Ui.text(this, "➤", 18f, 0xFFFFFFFF.toInt()).apply {
+        val sendBtn = Ui.text(this, "➤", 18f, p.onAccent).apply {
             gravity = Gravity.CENTER
-            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(p.green) }
+            setPadding(0, 0, Ui.shadowPad(), Ui.shadowPad())
+            background = Ui.brutal(p.accent, 12)
             setOnClickListener { send() }
         }
         input.setOnEditorActionListener { _, a, _ -> if (a == EditorInfo.IME_ACTION_SEND) { send(); true } else false }
@@ -398,8 +408,10 @@ class MainActivity : Activity() {
             addView(bar)
         }
         drawChips()
-        bubble("Pick a range, tap Summarize, or ask anything about these messages.", out = false)
         body.removeAllViews(); body.addView(col)
+        // Opening a chat with unread messages shows their summary right away.
+        if (unread > 0) summarize("Unread")
+        else bubble("No unread messages. Tap a range to summarize it, or ask anything about this chat.", out = false)
     }
 
     // ---------------------------------------------------------------- briefs
@@ -407,12 +419,23 @@ class MainActivity : Activity() {
     private fun showBriefs() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(16)) }
         val scroll = ScrollView(this).apply { setBackgroundColor(p.wallpaper); addView(list) }
+        var writeNow: () -> Unit = {}
         fun render(s: String) {
             list.removeAllViews()
             val a = JSONArray(s)
-            if (a.length() == 0) list.addView(Ui.text(this, "No briefs yet. One is written each morning while the phone charges.", 14f, p.sub).apply {
-                gravity = Gravity.CENTER; setPadding(dp(24), dp(48), dp(24), 0)
-            })
+            if (a.length() == 0) {
+                list.addView(Ui.text(this, "No briefs yet", 20f, p.text).apply { typeface = Ui.heavy; gravity = Gravity.CENTER; setPadding(dp(24), dp(48), dp(24), dp(6)) },
+                    LinearLayout.LayoutParams(MATCH, WRAP))
+                list.addView(Ui.text(this, "Each morning while the phone charges, Whiplash writes one page on what needs you, what changed and what's coming up.", 15f, p.sub).apply {
+                    gravity = Gravity.CENTER; setPadding(dp(24), 0, dp(24), dp(20))
+                }, LinearLayout.LayoutParams(MATCH, WRAP))
+                list.addView(Ui.text(this, "Write today's brief", 15f, p.onAccent, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(20), dp(12), dp(20) + Ui.shadowPad(), dp(12) + Ui.shadowPad())
+                    background = Ui.brutal(p.accent, 12)
+                    setOnClickListener { writeNow() }
+                }, LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            }
             for (i in 0 until a.length()) {
                 val b = a.getJSONObject(i)
                 list.addView(Ui.text(this, Ui.dayLabel(b.optString("day")), 12.5f, p.sub).apply {
@@ -422,19 +445,17 @@ class MainActivity : Activity() {
                 list.addView(Ui.text(this, Ui.md(b.optString("text")), 15.5f, p.text).apply {
                     setTextIsSelectable(true)
                     setLineSpacing(0f, 1.12f)
-                    setPadding(dp(12), dp(8), dp(12), dp(8))
-                    background = Ui.bubble(p.bubbleIn, false)
-                }, LinearLayout.LayoutParams(MATCH, WRAP).apply { marginEnd = dp(32) })
+                    setPadding(dp(14), dp(10), dp(14) + Ui.shadowPad(), dp(10) + Ui.shadowPad())
+                    background = Ui.brutal(p.bubbleIn, 12)
+                }, LinearLayout.LayoutParams(MATCH, WRAP))
             }
         }
         fun load() = Core.run({ Mobile.briefs() }) { r -> r.onSuccess { render(it) }.onFailure { err(it) } }
-        val now = Ui.text(this, "Write now", 15f, p.green, bold = true).apply {
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setOnClickListener {
-                toast("Catching up and writing the brief…")
-                Core.run({ Mobile.briefNow() }) { r -> r.onFailure { err(it) }; load() }
-            }
+        writeNow = {
+            toast("Catching up and writing the brief…")
+            Core.run({ Mobile.briefNow() }) { r -> r.onFailure { err(it) }; load() }
         }
+        val now = chip("Write now", false, filled = true) { writeNow() }
         topBar("Briefs", right = now)
         body.removeAllViews(); body.addView(scroll)
         Core.onChats = null
@@ -449,63 +470,77 @@ class MainActivity : Activity() {
         val s = JSONObject(Mobile.getSettings())
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(24)); setBackgroundColor(p.bg) }
 
-        fun section(title: String) = col.addView(Ui.text(this, title, 14f, p.green, bold = true).apply { setPadding(dp(20), dp(20), dp(20), dp(6)) })
-        fun field(label: String, value: String, hint: String = "", type: Int = InputType.TYPE_CLASS_TEXT): EditText {
-            col.addView(Ui.text(this, label, 13f, p.sub).apply { setPadding(dp(20), dp(8), dp(20), 0) })
+        fun section(title: String) = col.addView(Ui.text(this, title.uppercase(), 13f, p.green, bold = true).apply { letterSpacing = 0.08f; setPadding(dp(20), dp(22), dp(20), dp(6)) })
+        fun field(label: String, value: String, hint: String = "", type: Int = InputType.TYPE_CLASS_TEXT, into: LinearLayout = col): EditText {
+            into.addView(Ui.text(this, label, 13f, p.sub).apply { setPadding(dp(20), dp(8), dp(20), 0) })
             val e = EditText(this).apply {
                 setText(value); this.hint = hint; inputType = type; isSingleLine = true
                 setTextColor(p.text); setHintTextColor(p.sub); textSize = 16f
                 background = Ui.round(p.field, 10)
                 setPadding(dp(14), dp(10), dp(14), dp(10))
             }
-            col.addView(e, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(20), dp(4), dp(20), 0) })
+            into.addView(e, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(20), dp(4), dp(20), 0) })
             return e
         }
-        fun button(label: String, click: () -> Unit) = col.addView(Ui.text(this, label, 15f, 0xFFFFFFFF.toInt(), bold = true).apply {
+        fun button(label: String, click: () -> Unit) = col.addView(Ui.text(this, label, 15f, p.onAccent, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = Ui.round(p.green, 24)
+            background = Ui.brutal(p.accent, 12)
             setOnClickListener { click() }
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(20), dp(16), dp(20), 0) })
-        fun row(title: String, subtitle: String, click: () -> Unit) = col.addView(LinearLayout(this).apply {
+        fun row(title: String, subtitle: String, warn: Boolean = false, click: () -> Unit) = col.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(12))
-            addView(Ui.text(this@MainActivity, title, 16f, p.text))
-            addView(Ui.text(this@MainActivity, subtitle, 13f, p.sub))
+            setPadding(dp(16), dp(12), dp(16) + Ui.shadowPad(), dp(12) + Ui.shadowPad())
+            background = Ui.brutal(if (warn) p.badge else p.bubbleIn, 12)
+            addView(Ui.text(this@MainActivity, title, 16f, if (warn) p.badgeText else p.text, bold = true))
+            addView(Ui.text(this@MainActivity, subtitle, 13.5f, if (warn) p.badgeText else p.sub))
             setOnClickListener { click() }
-        })
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(20), dp(4), dp(20), dp(4)) })
 
-        section("AI provider (OpenAI-compatible; Groq free tier by default)")
-        val url = field("Base URL", s.optString("base_url"), "https://api.openai.com/v1", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        val model = field("Model", s.optString("model"), "e.g. gpt-4o-mini")
+        // Everyday things first; the provider plumbing sits behind "Advanced".
+        val st = JSONObject(Mobile.status())
+        section("WhatsApp")
+        row(if (st.optBoolean("paired")) "Linked" else "Not linked — tap to link",
+            if (st.optBoolean("connected")) "Connected now" else "Connects only when you open the app or charge", warn = !st.optBoolean("paired")) {
+            if (!st.optBoolean("paired")) showLink()
+        }
+        val pm = getSystemService(PowerManager::class.java)
+        val exempt = pm.isIgnoringBatteryOptimizations(packageName)
+        row(if (exempt) "Syncs while charging" else "Allow syncing while charging",
+            if (exempt) "Stays connected only on the charger; no battery cost." else "Tap to let Android run Whiplash's charging sync.", warn = !exempt) {
+            if (!exempt) startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
+
+        section("Daily brief")
+        val at = field("Time (written while the phone charges)", s.optString("brief_at", "06:00"), "HH:MM", InputType.TYPE_CLASS_DATETIME)
+
+        section("AI")
+        val aiLeft = st.optInt("ai_requests_left", -1)
+        col.addView(Ui.text(this, if (aiLeft >= 0) "$aiLeft requests left today on ${s.optString("model")}" else s.optString("model"), 14f, p.text).apply {
+            setPadding(dp(20), dp(4), dp(20), 0)
+        })
+        val adv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        col.addView(Ui.text(this, "Advanced: provider, model, key  ▸", 14f, p.green, bold = true).apply {
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+            setOnClickListener {
+                val open = adv.visibility != View.VISIBLE
+                adv.visibility = if (open) View.VISIBLE else View.GONE
+                text = "Advanced: provider, model, key  " + if (open) "▾" else "▸"
+            }
+        })
+        col.addView(adv)
+        val url = field("Base URL (any OpenAI-compatible API)", s.optString("base_url"), "https://api.openai.com/v1", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, adv)
+        val model = field("Model", s.optString("model"), "e.g. gpt-4o-mini", into = adv)
         val key = field("API key", "", if (s.optBoolean("key_set")) "•••••••• saved" else "paste key",
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        val ctx = field("Max tokens per request (8000 on Groq free)", s.optInt("context_tokens", 8000).toString(), "", InputType.TYPE_CLASS_NUMBER)
-        val at = field("Brief time (while charging)", s.optString("brief_at", "06:00"), "HH:MM", InputType.TYPE_CLASS_DATETIME)
-        val reasoning = field("Reasoning effort (reasoning models only)", s.optString("reasoning_effort"), "blank, low, medium or high")
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, adv)
+        val ctx = field("Max tokens per request (8000 on Groq free)", s.optInt("context_tokens", 8000).toString(), "", InputType.TYPE_CLASS_NUMBER, adv)
+        val reasoning = field("Reasoning effort (reasoning models only)", s.optString("reasoning_effort"), "blank, low, medium or high", into = adv)
         button("Save") {
             val o = JSONObject().put("base_url", url.text.toString().trim()).put("model", model.text.toString().trim())
                 .put("api_key", key.text.toString().trim()).put("brief_at", at.text.toString().trim())
                 .put("reasoning_effort", reasoning.text.toString().trim().lowercase())
                 .put("context_tokens", ctx.text.toString().toIntOrNull() ?: 8000)
             runCatching { Mobile.saveSettings(o.toString()) }.onSuccess { toast("Saved"); key.setText("") }.onFailure { err(it) }
-        }
-
-        section("Sync while charging")
-        val pm = getSystemService(PowerManager::class.java)
-        val exempt = pm.isIgnoringBatteryOptimizations(packageName)
-        row(if (exempt) "Allowed" else "Allow syncing while charging",
-            if (exempt) "wpass connects only while the phone charges; no battery cost." else "Needed so Android lets wpass start its charging sync.") {
-            if (!exempt) startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        }
-
-        val aiLeft = JSONObject(Mobile.status()).optInt("ai_requests_left", -1)
-        if (aiLeft >= 0) col.addView(Ui.text(this, "$aiLeft AI requests left today", 13f, p.sub).apply { setPadding(dp(20), dp(10), dp(20), 0) })
-
-        section("Linked device")
-        val st = JSONObject(Mobile.status())
-        row(if (st.optBoolean("paired")) "Linked to WhatsApp" else "Not linked", if (st.optBoolean("connected")) "Connected now" else "Connects only when needed") {
-            if (!st.optBoolean("paired")) showLink()
         }
 
         section("About")
@@ -529,7 +564,7 @@ class MainActivity : Activity() {
         val copy = Ui.text(this, "Copy", 15f, p.green, bold = true).apply {
             setPadding(dp(12), dp(8), dp(12), dp(8))
             setOnClickListener {
-                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("wpass report", report))
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Whiplash report", report))
                 toast("Report copied")
             }
         }
@@ -552,9 +587,9 @@ class MainActivity : Activity() {
     private fun showLink() {
         setNav(false)
         back = if (paired()) ({ showTab("settings") }) else null
-        topBar("Link wpass")
+        topBar("Link Whiplash")
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), dp(24)); setBackgroundColor(p.bg) }
-        col.addView(Ui.text(this, "wpass reads your messages as a linked device, like WhatsApp Web, and keeps them only on this phone.", 15f, p.sub))
+        col.addView(Ui.text(this, "Whiplash reads your messages as a linked device, like WhatsApp Web, and keeps them only on this phone.", 15f, p.sub))
         val phone = EditText(this).apply {
             hint = "Your number with country code, e.g. 91 98765 43210"
             inputType = InputType.TYPE_CLASS_PHONE
@@ -565,10 +600,10 @@ class MainActivity : Activity() {
         col.addView(phone, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(20) })
         val code = Ui.text(this, "", 34f, p.text, bold = true).apply { gravity = Gravity.CENTER; letterSpacing = 0.15f }
         val steps = Ui.text(this, "", 15f, p.sub)
-        val go = Ui.text(this, "Get linking code", 15f, 0xFFFFFFFF.toInt(), bold = true).apply {
+        val go = Ui.text(this, "Get linking code", 15f, p.onAccent, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = Ui.round(p.green, 24)
+            background = Ui.brutal(p.accent, 12)
         }
         go.setOnClickListener {
             val n = phone.text.toString().filter { it.isDigit() }
@@ -580,7 +615,7 @@ class MainActivity : Activity() {
                 r.onSuccess {
                     code.text = it
                     steps.text = "On this phone, open WhatsApp → Settings → Linked devices → Link a device → " +
-                        "Link with phone number instead, then enter the code above. Keep wpass open until it says Linked."
+                        "Link with phone number instead, then enter the code above. Keep Whiplash open until it says Linked."
                 }.onFailure { err(it) }
             }
         }

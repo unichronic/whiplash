@@ -4,6 +4,9 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/unichronic/whiplash/internal/store"
@@ -65,5 +68,25 @@ func TestAnnotate(t *testing.T) {
 	}
 	if got := annotate("plain", nil, "", name); got != "plain" {
 		t.Fatal(got)
+	}
+}
+
+// Reading in the app must never show up on WhatsApp: no read receipts (blue
+// ticks), no online/typing presence, no messages sent. This guards the source.
+func TestNeverTellsWhatsAppWeRead(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, call := range []string{".MarkRead(", ".SendPresence(", ".SendChatPresence(", ".SendMessage(", ".SubscribePresence("} {
+			if strings.Contains(string(b), "cli"+call) {
+				t.Errorf("%s calls cli%s: reading in the app would become visible on WhatsApp", f, call)
+			}
+		}
 	}
 }
