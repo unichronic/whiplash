@@ -110,7 +110,37 @@ func (c *Client) Connect(ctx context.Context) error {
 			c.log.Warn("wa.appstate", "name", name, "err", err)
 		}
 	}
+	c.RefreshNames(ctx)
 	return nil
+}
+
+var ErrOffline = errors.New("not connected")
+
+// Download fetches and decrypts a queued photo ("image") or voice note
+// ("audio") from WhatsApp's media servers. Only the bytes come back; nothing
+// is written to disk.
+func (c *Client) Download(ctx context.Context, kind string, data []byte) ([]byte, error) {
+	if !c.Connected() {
+		return nil, ErrOffline
+	}
+	var msg whatsmeow.DownloadableMessage
+	switch kind {
+	case "image":
+		m := &waE2E.ImageMessage{}
+		if err := proto.Unmarshal(data, m); err != nil {
+			return nil, err
+		}
+		msg = m
+	case "audio":
+		m := &waE2E.AudioMessage{}
+		if err := proto.Unmarshal(data, m); err != nil {
+			return nil, err
+		}
+		msg = m
+	default:
+		return nil, fmt.Errorf("can't download %q", kind)
+	}
+	return c.cli.Download(ctx, msg)
 }
 
 func (c *Client) Disconnect() {
@@ -160,6 +190,10 @@ func (c *Client) handle(evt any) {
 		}
 	case *events.MarkChatAsRead:
 		c.mark(c.canon(ctx, e.JID, types.EmptyJID), e.Timestamp, !e.Action.GetRead())
+	case *events.AppStateSyncComplete:
+		if e.Name == appstate.WAPatchCriticalUnblockLow { // the contact list
+			go c.RefreshNames(ctx)
+		}
 	case *events.HistorySync:
 		c.onHistory(ctx, e)
 	case *events.OfflineSyncCompleted:
@@ -209,6 +243,7 @@ func (c *Client) onMessage(ctx context.Context, e *events.Message) {
 	}
 	m := store.Message{Chat: chat, ID: e.Info.ID, At: e.Info.Timestamp, Name: c.nameOf(ctx, e.Info.Sender, e.Info.PushName),
 		Sender: c.canon(ctx, e.Info.Sender, e.Info.SenderAlt), FromMe: e.Info.IsFromMe, Text: text}
+	m.Kind, m.Media = mediaOf(e.Message)
 	name := ""
 	if !e.Info.IsGroup && !e.Info.IsFromMe {
 		name = m.Name // a DM is named after the other person
@@ -245,9 +280,11 @@ func (c *Client) onHistory(ctx context.Context, e *events.HistorySync) {
 				continue
 			}
 			sender := c.canon(ctx, evt.Info.Sender, evt.Info.SenderAlt)
-			msgs = append(msgs, store.Message{Chat: chat, ID: evt.Info.ID, At: evt.Info.Timestamp,
+			m := store.Message{Chat: chat, ID: evt.Info.ID, At: evt.Info.Timestamp,
 				Sender: sender, Name: c.nameOf(ctx, evt.Info.Sender, firstNonEmpty(evt.Info.PushName, pushnames[sender])),
-				FromMe: evt.Info.IsFromMe, Text: text})
+				FromMe: evt.Info.IsFromMe, Text: text}
+			m.Kind, m.Media = mediaOf(evt.Message)
+			msgs = append(msgs, m)
 		}
 	}
 	if err := c.st.PutMessages(ctx, msgs, names); err != nil {
@@ -353,18 +390,47 @@ func (c *Client) nameGroups(ctx context.Context, msgs []store.Message) {
 // devices), then the name the person set for themselves.
 func (c *Client) nameOf(ctx context.Context, j types.JID, pushName string) string {
 	j = j.ToNonAD()
+	// Contacts may be stored under the phone number or under the LID: try both.
+	ids := []types.JID{j}
 	if j.Server == types.HiddenUserServer {
 		if pn, err := c.cli.Store.LIDs.GetPNForLID(ctx, j); err == nil && !pn.IsEmpty() {
-			j = pn
+			ids = []types.JID{pn, j}
 		}
+	} else if lid, err := c.cli.Store.LIDs.GetLIDForPN(ctx, j); err == nil && !lid.IsEmpty() {
+		ids = append(ids, lid)
 	}
-	if ci, err := c.cli.Store.Contacts.GetContact(ctx, j); err == nil && ci.Found {
-		if n := firstNonEmpty(ci.FullName, ci.FirstName); n != "" {
-			return n
+	for _, id := range ids {
+		if ci, err := c.cli.Store.Contacts.GetContact(ctx, id); err == nil && ci.Found {
+			if n := firstNonEmpty(ci.FullName, ci.FirstName); n != "" {
+				return n
+			}
+			pushName = firstNonEmpty(pushName, ci.PushName, ci.BusinessName)
 		}
-		pushName = firstNonEmpty(pushName, ci.PushName, ci.BusinessName)
 	}
 	return pushName
+}
+
+// RefreshNames names one-to-one chats after the person: the name saved in
+// your contacts, else their WhatsApp profile name. Chats with neither keep
+// what they have.
+func (c *Client) RefreshNames(ctx context.Context) {
+	ids, err := c.st.DirectChats(ctx)
+	if err != nil {
+		return
+	}
+	names := map[string]string{}
+	for _, id := range ids {
+		if j, err := types.ParseJID(id); err == nil {
+			if n := c.nameOf(ctx, j, ""); n != "" {
+				names[id] = n
+			}
+		}
+	}
+	if len(names) > 0 {
+		c.st.PutMessages(ctx, nil, names)
+		c.log.Info("wa.names", "direct_chats", len(ids), "named", len(names))
+		c.OnChange()
+	}
 }
 
 // annotated is the message text with mentions and replies spelled out by name.

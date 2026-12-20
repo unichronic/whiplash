@@ -21,6 +21,10 @@ type Message struct {
 	Name   string
 	FromMe bool
 	Text   string
+	// Kind and Media mark a photo, voice note or link still to be turned into
+	// text ("image", "audio", "link"); Media is what's needed to fetch it.
+	Kind  string
+	Media []byte
 }
 
 type Chat struct {
@@ -50,6 +54,10 @@ var migrations = []string{
 	 create table results(key text primary key, text text not null, at int not null);
 	 create table events(id integer primary key, run int not null, at int not null, level text not null,
 	   name text not null, attrs text not null);`,
+	// Photos, voice notes and links waiting to be described; media is cleared once done.
+	`alter table messages add column kind text not null default '';
+	 alter table messages add column media blob;
+	 alter table messages add column tries int not null default 0;`,
 }
 
 func Open(path string) (*Store, error) {
@@ -113,8 +121,19 @@ func (s *Store) PutMessages(ctx context.Context, msgs []Message, chatNames map[s
 		if _, err := tx.Exec(`insert into chats(id) values(?) on conflict(id) do nothing`, m.Chat); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`insert or replace into messages values(?,?,?,?,?,?,?)`,
-			m.Chat, m.ID, m.At.Unix(), m.Sender, m.Name, m.FromMe, m.Text); err != nil {
+		var media any
+		if len(m.Media) > 0 {
+			media = m.Media
+		}
+		// A message seen again (history after live) must not undo its description:
+		// once described (kind set, media cleared) its text stays.
+		if _, err := tx.Exec(`insert into messages(chat, id, at, sender, name, from_me, text, kind, media) values(?,?,?,?,?,?,?,?,?)
+			on conflict(chat, id) do update set at = excluded.at, sender = excluded.sender, name = excluded.name,
+			  from_me = excluded.from_me,
+			  text = case when messages.kind != '' and messages.media is null then messages.text else excluded.text end,
+			  media = case when messages.kind != '' and messages.media is null then null else excluded.media end,
+			  kind = excluded.kind`,
+			m.Chat, m.ID, m.At.Unix(), m.Sender, m.Name, m.FromMe, m.Text, m.Kind, media); err != nil {
 			return err
 		}
 		if m.FromMe {
@@ -124,6 +143,68 @@ func (s *Store) PutMessages(ctx context.Context, msgs []Message, chatNames map[s
 		}
 	}
 	return tx.Commit()
+}
+
+// DirectChats lists one-to-one chats (everything but groups).
+func (s *Store) DirectChats(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `select id from chats where id not like '%@g.us'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// PendingMedia returns undescribed photos, voice notes and links sent at or
+// after since, newest first; chats limits it (nil = all). Items that failed
+// three times are left alone.
+func (s *Store) PendingMedia(ctx context.Context, since time.Time, chats []string, limit int) ([]Message, error) {
+	q := `select chat, id, at, text, kind, media from messages where media is not null and tries < 3 and at >= ?`
+	args := []any{since.Unix()}
+	if len(chats) > 0 {
+		q += ` and chat in (?` + strings.Repeat(",?", len(chats)-1) + `)`
+		for _, c := range chats {
+			args = append(args, c)
+		}
+	}
+	q += ` order by at desc limit ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		var at int64
+		if err := rows.Scan(&m.Chat, &m.ID, &at, &m.Text, &m.Kind, &m.Media); err != nil {
+			return nil, err
+		}
+		m.At = time.Unix(at, 0)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// Described stores a media message's new text and takes it off the queue.
+func (s *Store) Described(ctx context.Context, chat, id, text string) error {
+	_, err := s.db.ExecContext(ctx, `update messages set text = ?, media = null where chat = ? and id = ?`, text, chat, id)
+	return err
+}
+
+// MediaFailed counts a failed attempt; after three it stops being retried.
+func (s *Store) MediaFailed(ctx context.Context, chat, id string) error {
+	_, err := s.db.ExecContext(ctx, `update messages set tries = tries + 1 where chat = ? and id = ?`, chat, id)
+	return err
 }
 
 // EditMessage replaces the text of an existing message; a missing message is ignored.

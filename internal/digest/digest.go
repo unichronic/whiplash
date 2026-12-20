@@ -17,7 +17,7 @@ import (
 )
 
 // Bump when a prompt changes: it is part of every cache key.
-const promptVersion = "v8"
+const promptVersion = "v9"
 
 const system = `You read the user's WhatsApp messages; the user appears as "Me".
 Write for someone skimming on a phone: short, concrete, no preamble, no filler.
@@ -51,6 +51,8 @@ Rules:
 - Few bullets: about one per 30-60 messages, never more than 6 per chat. A quiet chat gets one bullet.
 - Skip small talk, greetings, jokes and reactions; leave out chats with nothing worth knowing.
 - Chat names exactly as in the transcript's "## " headings. "(to Name)" marks a reply; "@Me" mentions me.
+- [image: ...], [voice note: "..."] and [link: ...] describe what was shared or said: use them like text
+  ("Asha shared the venue floor plan", "Ben's voice note says he booked it"); skip memes unless they matter.
 - Needs you is only for things I must act on: @Me mentions, requests to Me by name or reply "(to Me)",
   asks to the whole group that include me (e.g. "everyone send your update"), and in a (1:1 chat) any
   question I haven't answered. Requests between other people are NOT for me; they go in the story.

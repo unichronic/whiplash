@@ -156,3 +156,46 @@ func TestChatPreview(t *testing.T) {
 		t.Fatalf("%v %+v", err, cs)
 	}
 }
+
+func TestMediaQueue(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	at := time.Unix(10_000, 0)
+	img := Message{Chat: "g@g.us", ID: "1", At: at, Sender: "a", Text: "[image] look", Kind: "image", Media: []byte{1, 2}}
+	must(t, s.PutMessages(ctx, []Message{img, {Chat: "g@g.us", ID: "2", At: at, Sender: "a", Text: "plain"}}, nil))
+	p, err := s.PendingMedia(ctx, at.Add(-time.Hour), nil, 10)
+	if err != nil || len(p) != 1 || p[0].Kind != "image" || len(p[0].Media) != 2 {
+		t.Fatalf("%v %+v", err, p)
+	}
+	if p, _ := s.PendingMedia(ctx, at.Add(time.Hour), nil, 10); len(p) != 0 {
+		t.Fatal("since ignored")
+	}
+	if p, _ := s.PendingMedia(ctx, time.Time{}, []string{"other"}, 10); len(p) != 0 {
+		t.Fatal("chat filter ignored")
+	}
+	must(t, s.Described(ctx, "g@g.us", "1", "[image: a cat] look"))
+	// The same message arriving again (history sync) keeps its description.
+	must(t, s.PutMessages(ctx, []Message{img}, nil))
+	if p, _ := s.PendingMedia(ctx, time.Time{}, nil, 10); len(p) != 0 {
+		t.Fatalf("re-queued after description: %+v", p)
+	}
+	var text string
+	must(t, s.Each(ctx, Scope{}, func(m Message, _ string) error {
+		if m.ID == "1" {
+			text = m.Text
+		}
+		return nil
+	}))
+	if text != "[image: a cat] look" {
+		t.Fatalf("description lost: %q", text)
+	}
+	// Three failures and it is left alone.
+	vn := Message{Chat: "g@g.us", ID: "3", At: at, Sender: "a", Text: "[voice note]", Kind: "audio", Media: []byte{3}}
+	must(t, s.PutMessages(ctx, []Message{vn}, nil))
+	for i := 0; i < 3; i++ {
+		must(t, s.MediaFailed(ctx, "g@g.us", "3"))
+	}
+	if p, _ := s.PendingMedia(ctx, time.Time{}, nil, 10); len(p) != 0 {
+		t.Fatal("failed item retried forever")
+	}
+}

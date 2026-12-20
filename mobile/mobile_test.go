@@ -74,6 +74,7 @@ func TestImportRules(t *testing.T) {
 	allowed := map[string][]string{
 		"github.com/unichronic/whiplash/internal/store":  {},
 		"github.com/unichronic/whiplash/internal/llm":    {},
+		"github.com/unichronic/whiplash/internal/enrich": {"github.com/unichronic/whiplash/internal/store", "github.com/unichronic/whiplash/internal/llm"},
 		"github.com/unichronic/whiplash/internal/wa":     {"github.com/unichronic/whiplash/internal/store"},
 		"github.com/unichronic/whiplash/internal/digest": {"github.com/unichronic/whiplash/internal/store", "github.com/unichronic/whiplash/internal/llm"},
 	}

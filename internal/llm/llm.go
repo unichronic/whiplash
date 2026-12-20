@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,8 +17,9 @@ import (
 )
 
 type Turn struct {
-	Role string // "user" or "assistant"
-	Text string
+	Role   string // "user" or "assistant"
+	Text   string
+	Images []string // data: URLs, for vision models; sent after Text
 }
 
 type Response struct {
@@ -43,6 +45,7 @@ var (
 // OpenAICompat speaks POST {BaseURL}/chat/completions, which OpenAI, Mistral,
 // Gemini (compat endpoint), Groq, OpenRouter, DeepSeek and Ollama all accept.
 type OpenAICompat struct {
+	TranslateAudio      bool // Transcribe returns English whatever was spoken
 	BaseURL, Model, Key string
 	// ReasoningEffort ("low", "medium", "high") is sent only when set. Reasoning
 	// models (gpt-oss, o-series, Qwen3) otherwise spend the output budget thinking.
@@ -67,11 +70,27 @@ func (o *OpenAICompat) RequestsLeft() int {
 }
 
 type chatReq struct {
-	Model           string    `json:"model"`
-	Messages        []chatMsg `json:"messages"`
-	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
+	Model           string   `json:"model"`
+	Messages        []reqMsg `json:"messages"`
+	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
 	// ponytail: no max_tokens. Providers disagree on the field name
 	// (max_tokens vs max_completion_tokens); length is set in the prompt.
+}
+
+// reqMsg's Content is a string, or a list of text and image parts.
+type reqMsg struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}
+
+type part struct {
+	Type     string    `json:"type"`
+	Text     string    `json:"text,omitempty"`
+	ImageURL *imageURL `json:"image_url,omitempty"`
+}
+
+type imageURL struct {
+	URL string `json:"url"`
 }
 
 type chatMsg struct {
@@ -96,10 +115,18 @@ func (o *OpenAICompat) Complete(ctx context.Context, system string, turns []Turn
 	if o.BaseURL == "" || o.Model == "" {
 		return Response{}, ErrNotConfigured
 	}
-	req := chatReq{Model: o.Model, ReasoningEffort: o.ReasoningEffort, Messages: make([]chatMsg, 0, len(turns)+1)}
-	req.Messages = append(req.Messages, chatMsg{"system", system})
+	req := chatReq{Model: o.Model, ReasoningEffort: o.ReasoningEffort, Messages: make([]reqMsg, 0, len(turns)+1)}
+	req.Messages = append(req.Messages, reqMsg{"system", system})
 	for _, t := range turns {
-		req.Messages = append(req.Messages, chatMsg{t.Role, t.Text})
+		if len(t.Images) == 0 {
+			req.Messages = append(req.Messages, reqMsg{t.Role, t.Text})
+			continue
+		}
+		parts := []part{{Type: "text", Text: t.Text}}
+		for _, u := range t.Images {
+			parts = append(parts, part{Type: "image_url", ImageURL: &imageURL{URL: u}})
+		}
+		req.Messages = append(req.Messages, reqMsg{t.Role, parts})
 	}
 	body := bufPool.Get().(*bytes.Buffer)
 	defer bufPool.Put(body)
@@ -142,6 +169,60 @@ func (o *OpenAICompat) Complete(ctx context.Context, system string, turns []Turn
 		}
 	}
 	return Response{}, lastErr
+}
+
+// Transcribe turns speech into text with an OpenAI-compatible Whisper
+// endpoint. With TranslateAudio it uses /audio/translations, which always
+// returns English: Hindi, for one, otherwise often comes back in Urdu script.
+// name's extension tells the provider the format, e.g. "voice.ogg".
+func (o *OpenAICompat) Transcribe(ctx context.Context, audio []byte, name string) (string, error) {
+	if o.BaseURL == "" || o.Model == "" {
+		return "", ErrNotConfigured
+	}
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	w.WriteField("model", o.Model)
+	w.WriteField("response_format", "json")
+	f, err := w.CreateFormFile("file", name)
+	if err != nil {
+		return "", err
+	}
+	f.Write(audio)
+	w.Close()
+	hc := o.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	r, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(o.BaseURL, "/")+"/audio/"+map[bool]string{false: "transcriptions", true: "translations"}[o.TranslateAudio], &body)
+	if err != nil {
+		return "", err
+	}
+	r.Header.Set("Content-Type", w.FormDataContentType())
+	if o.Key != "" {
+		r.Header.Set("Authorization", "Bearer "+o.Key)
+	}
+	res, err := hc.Do(r)
+	if err != nil {
+		return "", fmt.Errorf("network: %w", err)
+	}
+	defer res.Body.Close()
+	o.observe(res.Header)
+	switch {
+	case res.StatusCode == 429:
+		return "", ErrRateLimited
+	case res.StatusCode == 413:
+		return "", ErrContextTooLong
+	case res.StatusCode != http.StatusOK:
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		return "", fmt.Errorf("provider HTTP %d: %s", res.StatusCode, strings.TrimSpace(string(b)))
+	}
+	var out struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		return "", fmt.Errorf("bad provider response: %w", err)
+	}
+	return strings.TrimSpace(out.Text), nil
 }
 
 // do returns retryAfter >= 0 for retryable failures and -1 otherwise.

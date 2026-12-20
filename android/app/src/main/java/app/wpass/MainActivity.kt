@@ -261,8 +261,10 @@ class MainActivity : Activity() {
             mid.addView(Ui.text(this@MainActivity, preview, 14f, if (all) p.onAccent else p.sub).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             row.addView(mid, LinearLayout.LayoutParams(0, WRAP, 1f))
             val right = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-            if (!all) right.addView(Ui.text(this@MainActivity, Ui.shortTime(c.optString("last_at")), 12f, if (unread > 0) p.green else p.sub).apply { isSingleLine = true })
-            if (unread > 0) right.addView(Ui.text(this@MainActivity, if (unread > 99) "99+" else "$unread", 12f, p.badgeText, bold = true).apply {
+            if (!all) right.addView(Ui.text(this@MainActivity, Ui.shortTime(c.optString("last_at")), 12f, if (unread > 0) p.green else p.sub).apply { isSingleLine = true },
+                // WRAP, not the default MATCH_PARENT: a match-width child doesn't count when the column sizes itself
+                LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.END })
+            if (unread > 0) right.addView(Ui.text(this@MainActivity, "$unread", 12f, p.badgeText, bold = true).apply {
                 gravity = Gravity.CENTER
                 minWidth = dp(24); minHeight = dp(22)
                 setPadding(dp(6), 0, dp(6), 0)
@@ -519,6 +521,13 @@ class MainActivity : Activity() {
         col.addView(Ui.text(this, if (aiLeft >= 0) "$aiLeft requests left today on ${s.optString("model")}" else s.optString("model"), 14f, p.text).apply {
             setPadding(dp(20), dp(4), dp(20), 0)
         })
+        val media = s.optBoolean("media", true)
+        row(if (media) "Photos, voice notes & links: on" else "Photos, voice notes & links: off",
+            if (media) "Described by AI so summaries include them. Downloads use mobile data. Tap to turn off."
+            else "Summaries cover text only. Tap to turn on.") {
+            runCatching { Mobile.saveSettings(JSONObject().put("media", !media).toString()) }
+                .onSuccess { showSettings() }.onFailure { err(it) }
+        }
         val adv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         col.addView(Ui.text(this, "Advanced: provider, model, key  ▸", 14f, p.green, bold = true).apply {
             setPadding(dp(20), dp(12), dp(20), dp(4))

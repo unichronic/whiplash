@@ -90,3 +90,26 @@ func TestNeverTellsWhatsAppWeRead(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaOf(t *testing.T) {
+	if k, d := mediaOf(&waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("x")}}); k != "image" || len(d) == 0 {
+		t.Fatalf("image: %q", k)
+	}
+	if k, _ := mediaOf(&waE2E.Message{AudioMessage: &waE2E.AudioMessage{PTT: proto.Bool(true)}}); k != "audio" {
+		t.Fatalf("audio: %q", k)
+	}
+	if k, d := mediaOf(&waE2E.Message{Conversation: proto.String("see https://go.dev/doc, ok")}); k != "link" || string(d) != "https://go.dev/doc," {
+		t.Fatalf("link: %q %q", k, d)
+	}
+	withPreview := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("https://go.dev"), Title: proto.String("The Go Programming Language"), Description: proto.String("Build simple, secure software.")}}
+	if k, _ := mediaOf(withPreview); k != "" {
+		t.Fatal("previewed link queued for fetching")
+	}
+	if got := textOf(withPreview); got != "https://go.dev [link: The Go Programming Language — Build simple, secure software.]" {
+		t.Fatalf("preview text: %q", got)
+	}
+	if k, _ := mediaOf(&waE2E.Message{StickerMessage: &waE2E.StickerMessage{}}); k != "" {
+		t.Fatal("sticker queued")
+	}
+}

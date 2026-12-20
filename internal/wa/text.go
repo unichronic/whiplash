@@ -3,10 +3,12 @@ package wa
 import (
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -22,7 +24,15 @@ func textOf(m *waE2E.Message) string {
 	if t := m.GetConversation(); t != "" {
 		return t
 	}
-	if t := m.GetExtendedTextMessage().GetText(); t != "" {
+	if x := m.GetExtendedTextMessage(); x.GetText() != "" {
+		t := x.GetText()
+		// WhatsApp's own link preview travels with the message: free context.
+		if title := strings.TrimSpace(x.GetTitle()); title != "" {
+			if d := strings.TrimSpace(x.GetDescription()); d != "" && d != title {
+				title += " — " + clip(d, 160)
+			}
+			t += " [link: " + clip(title, 220) + "]"
+		}
 		return t
 	}
 	tag := func(kind, s string) string { return strings.TrimSpace("[" + kind + "] " + s) }
@@ -48,6 +58,41 @@ func textOf(m *waE2E.Message) string {
 		return tag("poll", m.GetPollCreationMessageV3().GetName())
 	}
 	return ""
+}
+
+func clip(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+var urlRe = regexp.MustCompile(`https?://[^\s<>"']+`)
+
+// mediaOf says what a message carries that enrich can turn into text:
+// a photo or voice note (with what's needed to download it), or a link
+// without WhatsApp's preview. Stickers and videos are left out.
+func mediaOf(m *waE2E.Message) (kind string, data []byte) {
+	switch {
+	case m.GetImageMessage() != nil:
+		b, _ := proto.Marshal(m.GetImageMessage())
+		return "image", b
+	case m.GetAudioMessage() != nil:
+		b, _ := proto.Marshal(m.GetAudioMessage())
+		return "audio", b
+	}
+	text := m.GetConversation()
+	if x := m.GetExtendedTextMessage(); x != nil {
+		if x.GetTitle() != "" {
+			return "", nil // already described by WhatsApp's preview
+		}
+		text = x.GetText()
+	}
+	if u := urlRe.FindString(text); u != "" {
+		return "link", []byte(u)
+	}
+	return "", nil
 }
 
 // contextOf returns the message's ContextInfo (mentions, quoted reply), if any.

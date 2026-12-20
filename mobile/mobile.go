@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/unichronic/whiplash/internal/digest"
+	"github.com/unichronic/whiplash/internal/enrich"
 	"github.com/unichronic/whiplash/internal/llm"
 	"github.com/unichronic/whiplash/internal/store"
 	"github.com/unichronic/whiplash/internal/wa"
@@ -47,17 +48,24 @@ type Settings struct {
 	BriefAt       string `json:"brief_at"`         // "HH:MM", local time
 	Reasoning     string `json:"reasoning_effort"` // "", "low", "medium", "high"
 	Debug         bool   `json:"debug"`
+	// Media: describe photos, transcribe voice notes and read links so
+	// summaries cover them. Uses the same provider and key.
+	Media       bool   `json:"media"`
+	VisionModel string `json:"vision_model"`
+	AudioModel  string `json:"audio_model"`
 }
 
 type core struct {
-	dir  string
-	st   *store.Store
-	wa   *wa.Client
-	log  *slog.Logger
-	logh *store.LogHandler
-	l    Listener
-	http *http.Client
-	prov *llm.OpenAICompat // one instance, so rate-limit pacing carries across calls
+	dir       string
+	st        *store.Store
+	wa        *wa.Client
+	log       *slog.Logger
+	logh      *store.LogHandler
+	l         Listener
+	http      *http.Client
+	prov      *llm.OpenAICompat // one instance, so rate-limit pacing carries across calls
+	enr       *enrich.Enricher  // likewise for the vision and speech models
+	enriching bool              // the background media loop is running
 
 	mu         sync.Mutex
 	cfg        Settings
@@ -231,6 +239,80 @@ func (k *core) connect() {
 	defer k.guard("connect")
 	if err := k.wa.Connect(context.Background()); err != nil && !errors.Is(err, wa.ErrNotPaired) {
 		k.log.Warn("error", "where", "connect", "err", err)
+		return
+	}
+	k.mu.Lock()
+	start := !k.enriching && k.cfg.Media
+	k.enriching = k.enriching || start
+	k.mu.Unlock()
+	if start {
+		go k.enrichLoop()
+	}
+}
+
+// enricher builds the media describer from the settings (nil when off).
+func (k *core) enricher() *enrich.Enricher {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.cfg.Media {
+		return nil
+	}
+	if k.enr == nil {
+		mk := func(model string) *llm.OpenAICompat {
+			return &llm.OpenAICompat{BaseURL: k.cfg.BaseURL, Model: model, Key: k.cfg.APIKey, HTTP: k.http}
+		}
+		k.enr = &enrich.Enricher{Store: k.st, Log: k.log, Download: k.wa.Download, Online: k.wa.Connected}
+		if k.cfg.VisionModel != "" {
+			k.enr.Vision = mk(k.cfg.VisionModel)
+		}
+		if k.cfg.AudioModel != "" {
+			a := mk(k.cfg.AudioModel)
+			a.TranslateAudio = true // summaries are in English; this also fixes Hindi coming back in Urdu script
+			k.enr.Audio = a
+		}
+	}
+	return k.enr
+}
+
+// enrichLoop describes recent photos, voice notes and links while WhatsApp
+// is connected (on battery too), a few at a time, newest first, so opening
+// a chat finds them already readable. It ends when the connection does.
+func (k *core) enrichLoop() {
+	defer k.guard("enrich")
+	defer func() { k.mu.Lock(); k.enriching = false; k.mu.Unlock() }()
+	for k.wa.Connected() {
+		e := k.enricher()
+		if e == nil {
+			return
+		}
+		n, err := e.Run(context.Background(), nil, time.Now().Add(-72*time.Hour), 6)
+		switch {
+		case errors.Is(err, llm.ErrRateLimited):
+			k.log.Info("enrich.paused", "reason", "provider quota")
+			return
+		case n > 0:
+			k.listener().ChatsChanged()
+			continue
+		}
+		time.Sleep(20 * time.Second) // idle: wait for new media
+	}
+}
+
+// enrichScope describes the scope's undescribed media before it is
+// summarized or asked about (bounded, so a summary never waits long).
+func (k *core) enrichScope(sc store.Scope) {
+	e := k.enricher()
+	if e == nil || !k.wa.Connected() {
+		return
+	}
+	since := sc.From
+	if since.IsZero() {
+		since = time.Now().Add(-7 * 24 * time.Hour)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if n, err := e.Run(ctx, sc.Chats, since, 12); n > 0 || err != nil {
+		k.log.Info("enrich.scope", "described", n, "err", err)
 	}
 }
 
@@ -408,6 +490,7 @@ func Digest(scopeJSON string) (string, error) {
 	}
 	var out string
 	err := k.withWork(func() error {
+		k.enrichScope(in.scope())
 		e := k.engine()
 		e.Progress = func(done, total int, partial digest.Summary) {
 			k.listener().Progress(toJSON(map[string]any{"done": done, "total": total, "summary": partial}))
@@ -454,6 +537,7 @@ func Ask(reqJSON string) (string, error) {
 	}
 	var out string
 	err := k.withWork(func() error {
+		k.enrichScope(in.scope())
 		text, n, err := k.engine().Ask(context.Background(), in.scope(), in.Question, hist)
 		out = toJSON(map[string]any{"text": text, "count": n})
 		return err
@@ -502,7 +586,8 @@ func (k *core) loadSettings() Settings {
 	// Defaults fit Groq's free tier (8k tokens/request-minute, 100 requests/day);
 	// only the key has to be entered.
 	s := Settings{BaseURL: "https://api.groq.com/openai/v1", Model: "openai/gpt-oss-120b",
-		Reasoning: "low", ContextTokens: 8000, BriefAt: "06:00", APIKey: testKey}
+		Reasoning: "low", ContextTokens: 8000, BriefAt: "06:00", APIKey: testKey,
+		Media: true, VisionModel: "qwen/qwen3.8-27b", AudioModel: "whisper-large-v3"}
 	if b, err := os.ReadFile(filepath.Join(k.dir, "settings.json")); err == nil {
 		json.Unmarshal(b, &s)
 	}
@@ -560,7 +645,7 @@ func SaveSettings(settingsJSON string) error {
 		k.st.DeleteResult(context.Background(), "meta:budget") // new provider/tier: re-learn its limit
 	}
 	k.cfg = s
-	k.prov = nil // rebuilt with the new settings on next use
+	k.prov, k.enr = nil, nil // rebuilt with the new settings on next use
 	if k.reasons["power"] {
 		k.scheduleBriefLocked()
 	}
